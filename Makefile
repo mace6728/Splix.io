@@ -1,18 +1,17 @@
-PROGS = splix_client splix_client.o server
-.PHONY: all clean
+CXX = g++
+CXXFLAGS = -Wall -Wextra -O2
 
-all:$(PROGS)
+PROGS = server client
 
-splix_client: splix_client.o splix_util.o
-	g++ -o $@ $^ $(LIBS) -lncursesw
+.PHONY = all clean
 
-splix_util.o: splix_util.cpp splix_header.h
-	g++ $(CFLAGS) -I. -c $< -o $@ 
+all: $(PROGS)
 
-splix_client.o: splix_client.cpp splix_header.h 
-	g++ $(CFLAGS) -I. -c $< -o $@ 
+client: client.cpp utils.cpp
+	$(CXX) $(CXXFLAGS) $^ -o $@ -lncursesw
 
 server: server.cpp
-	g++ $< -o $@
+	$(CXX) $(CXXFLAGS) $^ -o $@
+
 clean:
-	rm -f $(PROGS) $(CLEANFILES)
+	rm $(PROGS)
