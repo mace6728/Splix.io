@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 400" font-family="system-ui, sans-serif" role="img" aria-label="Server CPU use">
+<rect width="760" height="400" fill="#ffffff"/>
+<text x="20.0" y="28.0" font-size="16" fill="#191919" text-anchor="start" font-weight="600">Server CPU use</text>
+<text x="20.0" y="48.0" font-size="12" fill="#666666" text-anchor="start" font-weight="normal">CPU cores, lower is better. A line ends where the server fails at the next load.</text>
+<line x1="70" x2="570" y1="348.0" y2="348.0" stroke="#e4e4e4"/>
+<text x="62.0" y="352.0" font-size="12" fill="#666666" text-anchor="end" font-weight="normal">0.00</text>
+<line x1="70" x2="570" y1="280.0" y2="280.0" stroke="#e4e4e4"/>
+<text x="62.0" y="284.0" font-size="12" fill="#666666" text-anchor="end" font-weight="normal">0.50</text>
+<line x1="70" x2="570" y1="212.0" y2="212.0" stroke="#e4e4e4"/>
+<text x="62.0" y="216.0" font-size="12" fill="#666666" text-anchor="end" font-weight="normal">1.00</text>
+<line x1="70" x2="570" y1="144.0" y2="144.0" stroke="#e4e4e4"/>
+<text x="62.0" y="148.0" font-size="12" fill="#666666" text-anchor="end" font-weight="normal">1.50</text>
+<line x1="70" x2="570" y1="76.0" y2="76.0" stroke="#e4e4e4"/>
+<text x="62.0" y="80.0" font-size="12" fill="#666666" text-anchor="end" font-weight="normal">2.00</text>
+<text x="90.0" y="368.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="normal">10</text>
+<text x="289.9" y="368.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="normal">100</text>
+<text x="429.6" y="368.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="normal">500</text>
+<text x="489.8" y="368.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="normal">1,000</text>
+<text x="550.0" y="368.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="normal">2,000</text>
+<text x="320.0" y="390.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="normal">players (10 per room, 10 moves per second each)</text>
+<polyline points="90.0,343.9 289.9,307.2 429.6,201.5" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="90.0" cy="343.9" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="289.9" cy="307.2" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="429.6" cy="201.5" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<polyline points="90.0,346.2 289.9,324.5 429.6,254.2 489.8,197.0" fill="none" stroke="#f47230" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="90.0" cy="346.2" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<circle cx="289.9" cy="324.5" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<circle cx="429.6" cy="254.2" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<circle cx="489.8" cy="197.0" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<polyline points="90.0,346.2 289.9,323.5 429.6,273.2 489.8,220.7 550.0,82.1" fill="none" stroke="#00b894" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="90.0" cy="346.2" r="4.5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
+<circle cx="289.9" cy="323.5" r="4.5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
+<circle cx="429.6" cy="273.2" r="4.5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
+<circle cx="489.8" cy="220.7" r="4.5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
+<circle cx="550.0" cy="82.1" r="4.5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
+<circle cx="584" cy="78.1" r="4.5" fill="#00b894"/>
+<text x="594.0" y="82.1" font-size="12" fill="#191919" text-anchor="start" font-weight="600">lock per room</text>
+<text x="594.0" y="97.1" font-size="12" fill="#666666" text-anchor="start" font-weight="normal">1.96 at 2,000</text>
+<circle cx="584" cy="193.0" r="4.5" fill="#f47230"/>
+<text x="594.0" y="197.0" font-size="12" fill="#191919" text-anchor="start" font-weight="600">skip unchanged captures</text>
+<text x="594.0" y="212.0" font-size="12" fill="#666666" text-anchor="start" font-weight="normal">1.11 at 1,000</text>
+<circle cx="584" cy="233.0" r="4.5" fill="#257de0"/>
+<text x="594.0" y="237.0" font-size="12" fill="#191919" text-anchor="start" font-weight="600">one lock</text>
+<text x="594.0" y="252.0" font-size="12" fill="#666666" text-anchor="start" font-weight="normal">1.08 at 500</text>
+</svg>

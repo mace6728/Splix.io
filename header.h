@@ -32,7 +32,7 @@
 
 #define ROOM_LIMIT 15
 #define name_length 20
-#define id_length 4
+#define id_length 6
 
 #define acc_time 40
 #define cool_time 40
@@ -56,6 +56,7 @@ enum Mode
 };
 
 extern int map[MAP_HEIGHT][MAP_WIDTH];
+extern std::string server_ip;
 
 class Player
 {
@@ -232,12 +233,8 @@ public:
     // int id;
     std::vector<std::vector<int>> previous_map;
     Splix_Window(int height, int width, int starty, int startx) : Window(height, width, starty, startx) {}
-    void create_initial_territory(int coordinate_y, int coordinate_x, int id);
     void render_game(Player player);
     void exit_game(int flag);
-    bool is_enclosure(int coordinate_y, int coordinate_x, int id);
-    std::vector<std::pair<int, int>> find_inside_points(int id);
-    void fill_players_territory(const std::vector<std::pair<int, int>> &inside_points, int id);
     std::vector<std::pair<int, int>> Heads;
 };
 
@@ -302,8 +299,7 @@ public:
     void udp_connect();
     void send_server_position(Player player);
     void send_leave_game();
-    void get_initial_data(int &cli_id, std::pair<int, int> &position);
-    void get_other_users_info(std::vector<Player> &players);
+    bool receive(std::string &message);
 };
 
 class TcpContent

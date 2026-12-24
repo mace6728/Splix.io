@@ -344,7 +344,7 @@ void CR_Input_Window::get_user_input()
             warning = 1;
             continue;
         }
-        else if (i < id_length && isdigit(ch))
+        else if (i < id_length - 2 && isdigit(ch))
         {
             mvwprintw(win, 1, 1, "                          ");
             i++; // Increase string length
@@ -563,7 +563,7 @@ void Input_Window::get_user_input()
             warning = 1;
             continue;
         }
-        else if (i < name_length && ch != ' ')
+        else if (i < name_length - 2 && ch != ' ')
         {
             mvwprintw(win, 1, 1, "                         ");
             i++; // Increase string length
@@ -650,160 +650,6 @@ void Splix_Window::render_game(Player player)
     }
 }
 
-void Splix_Window::create_initial_territory(int coordinate_y, int coordinate_x, int id)
-{
-    // create initial territory
-    // 1. create a rectangle
-    // 2. fill the rectangle with the player's -id
-
-    int dx[] = {0, 1, -1, 2, -2};
-    int dy[] = {1, 0, -1, 2, -2};
-    for (int i = 0; i < 5; i++)
-    {
-        int cur_x = coordinate_x + dx[i];
-        for (int j = 0; j < 5; j++)
-        {
-            int cur_y = coordinate_y + dy[j];
-            if (map[cur_y][cur_x] == -id || cur_x < 0 || cur_x >= MAP_WIDTH - 2 || cur_y < 0 || cur_y >= MAP_HEIGHT - 2)
-                continue;
-            if (cur_x == coordinate_x && cur_y == coordinate_y)
-                map[cur_y][cur_x] = id + 10000;
-            else
-                map[cur_y][cur_x] = -id;
-        }
-    }
-}
-bool Splix_Window::is_enclosure(int y, int x, int id)
-{
-    // BFS to determine if the trail forms a closed boundary
-    std::vector<std::vector<bool>> visited(MAP_HEIGHT, std::vector<bool>(MAP_WIDTH, false));
-    std::queue<std::pair<int, int>> q;
-
-    q.push({y, x});
-    visited[y][x] = true;
-
-    bool touches_border = false;
-
-    int dy[] = {-1, 1, 0, 0};
-    int dx[] = {0, 0, -1, 1};
-
-    while (!q.empty())
-    {
-        auto [cy, cx] = q.front();
-        q.pop();
-
-        for (int d = 0; d < 4; d++)
-        {
-            int ny = cy + dy[d];
-            int nx = cx + dx[d];
-
-            // Out-of-bounds check
-            if (ny < 0 || ny >= MAP_HEIGHT || nx < 0 || nx >= MAP_WIDTH)
-            {
-                touches_border = true;
-                continue;
-            }
-
-            // Skip visited cells
-            if (visited[ny][nx])
-                continue;
-
-            // Only consider trail (`id`) and territory (`-id`)
-            if (map[ny][nx] == id || map[ny][nx] == -id)
-            {
-                visited[ny][nx] = true;
-                q.push({ny, nx});
-            }
-        }
-    }
-
-    // If the component touches the border, it's not an enclosure
-    return !touches_border;
-}
-std::vector<std::pair<int, int>> Splix_Window::find_inside_points(int id)
-{
-    std::vector<std::vector<bool>> visited(MAP_HEIGHT, std::vector<bool>(MAP_WIDTH, false));
-    std::queue<std::pair<int, int>> q;
-
-    int dy[] = {-1, 1, 0, 0};
-    int dx[] = {0, 0, -1, 1};
-
-    // Mark all border-connected areas as "outside"
-    for (int i = 0; i < MAP_HEIGHT; i++)
-    {
-        for (int j : {0, MAP_WIDTH - 1})
-        {
-            if (map[i][j] != 0)
-            {
-                visited[i][j] = true; // Mark borders and filled territory
-            }
-            else if (!visited[i][j])
-            {
-                q.push({i, j});
-                visited[i][j] = true;
-            }
-        }
-    }
-    for (int j = 0; j < MAP_WIDTH; j++)
-    {
-        for (int i : {0, MAP_HEIGHT - 1})
-        {
-            if (map[i][j] != 0)
-            {
-                visited[i][j] = true; // Mark borders and filled territory
-            }
-            else if (!visited[i][j])
-            {
-                q.push({i, j});
-                visited[i][j] = true;
-            }
-        }
-    }
-
-    // Flood-fill to mark all "outside" cells
-    while (!q.empty())
-    {
-        auto [y, x] = q.front();
-        q.pop();
-
-        for (int d = 0; d < 4; d++)
-        {
-            int ny = y + dy[d];
-            int nx = x + dx[d];
-
-            if (ny < 0 || ny >= MAP_HEIGHT || nx < 0 || nx >= MAP_WIDTH || visited[ny][nx])
-                continue;
-            // other wise, mark as visited
-            if (map[ny][nx] != id && map[ny][nx] != -id)
-            {
-                visited[ny][nx] = true;
-                q.push({ny, nx});
-            }
-        }
-    }
-
-    // Collect all unvisited empty cells as inside points
-    std::vector<std::pair<int, int>> inside_points;
-    for (int y = 1; y < MAP_HEIGHT - 1; y++)
-    {
-        for (int x = 1; x < MAP_WIDTH - 1; x++)
-        {
-            if (!visited[y][x] && (map[y][x] != -id)) //(map[y][x] == 0 || map[y][x] == id)
-            {
-                inside_points.push_back({y, x});
-            }
-        }
-    }
-    return inside_points;
-}
-
-void Splix_Window::fill_players_territory(const std::vector<std::pair<int, int>> &inside_points, int id)
-{
-    for (const auto &[y, x] : inside_points)
-    {
-        map[y][x] = -id;
-    }
-}
 void Splix_Window::exit_game(int flag)
 {
     // animation
@@ -903,7 +749,7 @@ void Ranking_Window::update_ranking(std::vector<Player> players)
     std::sort(players.begin(), players.end(), [](const Player &a, const Player &b)
               { return a.score > b.score; });
     int row = 3;
-    for (int i = 0; i < players.size(); i++)
+    for (int i = 0; i < (int)players.size(); i++)
     {
         mvwprintw(win, row, 1, "                       ");
         if (players[i].score == 0)
@@ -949,7 +795,7 @@ void UdpContent::udp_connect()
     bzero(&servaddr, sizeof(servaddr));
     servaddr.sin_family = AF_INET;
     servaddr.sin_port = htons(port);
-    inet_pton(AF_INET, SERVER_IP, &servaddr.sin_addr);
+    inet_pton(AF_INET, server_ip.c_str(), &servaddr.sin_addr);
     if (connect(sockfd, (const sockaddr *)&servaddr, sizeof(servaddr)) < 0)
     {
         perror("Connect failed");
@@ -967,44 +813,33 @@ void UdpContent::send_server_position(Player player)
     napms(1);
     send(sockfd, message, strlen(message), MSG_CONFIRM);
 }
-void UdpContent::get_initial_data(int &id, std::pair<int, int> &position)
+// Receives one datagram, waiting at most two seconds.
+bool UdpContent::receive(std::string &message)
 {
-    char message[BUFFER_SIZE] = "";
-    char fuck[BUFFER_SIZE] = "";
-    recv(sockfd, message, BUFFER_SIZE, 0);
-    sscanf(message, "%20s %d  %d %d", fuck, &id, &position.first, &position.second);
-}
-void UdpContent::send_leave_game()
-{
-    char message[BUFFER_SIZE] = "leave";
-    send(sockfd, message, strlen(message), MSG_CONFIRM);
-}
-void UdpContent::get_other_users_info(std::vector<Player> &players)
-{
-    // receive other users' info from server
-    char buffer[100] = "";
-    int n;
-    if ((n = read(sockfd, buffer, sizeof(buffer))) < 0)
-    {
-        perror("read");
-        exit(1);
-    }
-    buffer[n] = '\0';
-    std::stringstream ss(buffer);
-    std::string tokenid, tokenname;
-    while (ss >> tokenname >> tokenid)
-    {
-        int id;
-        std::string name;
-        id = std::stoi(tokenid);
-        name = tokenname;
-        // std::cerr << "\nid:" << id << "name:" << name << std::endl;
-        // sleep(1);
-        strcpy(players[id - 1].name, name.c_str());
-    }
+    static char buffer[65536];
+    timeval timeout{2, 0};
+    setsockopt(sockfd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    ssize_t n = recv(sockfd, buffer, sizeof(buffer), 0);
+    timeout.tv_sec = 0;
+    setsockopt(sockfd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    if (n <= 0)
+        return false;
+    message.assign(buffer, n);
+    return true;
 }
 
 // tcp functions
+// Every message to the server is one line.
+static void send_line(int sockfd, const std::string &text)
+{
+    std::string line = text + "\n";
+    if (write(sockfd, line.data(), line.size()) < 0)
+    {
+        endwin();
+        perror("write");
+        exit(1);
+    }
+}
 void TcpContent::tcp_connect()
 {
     // Create socket
@@ -1014,29 +849,23 @@ void TcpContent::tcp_connect()
     bzero(&servaddr, sizeof(servaddr));
     servaddr.sin_family = AF_INET;
     servaddr.sin_port = htons(port);
-    inet_pton(AF_INET, SERVER_IP, &servaddr.sin_addr);
+    inet_pton(AF_INET, server_ip.c_str(), &servaddr.sin_addr);
 
     // Connect to server
     if ((n = connect(sockfd, (const sockaddr *)&servaddr, sizeof(servaddr))) < 0)
     {
+        endwin();
         perror("connection failed");
-    };
-}
-void TcpContent::send_server_name(char *name)
-{
-    int n;
-    if ((n = write(sockfd, name, strlen(name))) < 0)
-    {
-        perror("write");
         exit(1);
     }
 }
+void TcpContent::send_server_name(char *name)
+{
+    send_line(sockfd, name);
+}
 void TcpContent::send_server_room_id(int room_id)
 {
-    char room_str[100] = "";
-    sprintf(room_str, "%d", room_id);
-    room_str[strlen(room_str)] = '\0';
-    write(sockfd, room_str, strlen(room_str));
+    send_line(sockfd, std::to_string(room_id));
 }
 void TcpContent::receive_room_info(std::vector<std::pair<int, int>> &room_info)
 {
@@ -1058,26 +887,25 @@ void TcpContent::receive_member_info(std::vector<std::string> &member_info)
     member_info.clear();
     // receive member info from server
     char member_number[10] = "";
-    char member_str[20] = "";
+    char member_str[name_length + 2] = "";
     readline(sockfd, member_number, sizeof(member_number));
     int member_num = atoi(member_number);
     for (int i = 0; i < member_num; i++)
     {
-        int n = readline(sockfd, member_str, sizeof(member_str));
-        member_str[n - 1] = '\0';
+        if (readline(sockfd, member_str, sizeof(member_str)) <= 0)
+            break;
+        member_str[strcspn(member_str, "\n")] = '\0';
         member_info.push_back(member_str);
     }
 }
 void TcpContent::send_return_to_room_selection()
 {
-    char message[100] = "";
-    sprintf(message, "Return to Room Selection");
-    write(sockfd, message, strlen(message));
+    send_line(sockfd, "Return to Room Selection");
 }
 
 void TcpContent::send_start()
 {
-    write(sockfd, "start", 5);
+    send_line(sockfd, "start");
 }
 void TcpContent::receive_port(int &port)
 {
