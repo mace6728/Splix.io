@@ -3,7 +3,7 @@ CXXFLAGS = -Wall -Wextra -O2
 
 PROGS = server client
 
-.PHONY = all clean
+.PHONY: all clean
 
 all: $(PROGS)
 
@@ -14,4 +14,4 @@ server: server.cpp
 	$(CXX) $(CXXFLAGS) $^ -o $@
 
 clean:
-	rm $(PROGS)
+	rm -f $(PROGS)
