@@ -56,11 +56,8 @@ dkms.conf
 test*
 
 # ELF
-server 
-splix_client
-
-# Makefile
-Makefile
+server
+client
 
 # Log
 log.txt
