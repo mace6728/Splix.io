@@ -1,5 +1,10 @@
 #include "header.h"
-// #define DEBUG
+#include "replica.h"
+
+#include <atomic>
+#include <mutex>
+#include <thread>
+
 // colors
 #define COLOR_CORAL 15
 #define COLOR_PURPLE 16
@@ -7,136 +12,81 @@
 #define COLOR_DEEPGRAY 18
 #define COLOR_GRAY 19
 
+std::string server_ip = SERVER_IP;
 int map[MAP_HEIGHT][MAP_WIDTH];
 Player player;
 TcpContent tcp;
 UdpContent udp;
 std::vector<std::pair<int, int>> room_info;
 std::vector<std::string> member_info;
-std::queue<std::string> message_queue;
-pthread_mutex_t queue_mutex = PTHREAD_MUTEX_INITIALIZER; // Mutex for queue
 
-void update_idset_and_score_and_map(std::vector<Player> &players, std::set<int> &id_set)
+// Datagrams received during a game, filled by the listener thread.
+struct Inbox
 {
-    // receive map and update idset from server
-    char buffer[MAP_HEIGHT * MAP_WIDTH * 5] = "";
-    int n;
-    if ((n = read(udp.sockfd, buffer, sizeof(buffer))) < 0)
+    std::mutex mutex;
+    std::queue<std::string> messages;
+    std::atomic<bool> closed{false}; // the server ended this player's session
+
+    bool pop(std::string &message)
     {
-        perror("read");
-        exit(1);
+        std::lock_guard<std::mutex> lock(mutex);
+        if (messages.empty())
+            return false;
+        message = std::move(messages.front());
+        messages.pop();
+        return true;
     }
-    buffer[n] = '\0';
-    std::stringstream ss(buffer);
-    std::string token;
-    int i = 0;
-    while (ss >> token)
+};
+
+// Receives datagrams until the socket is shut down. Joins its thread on every exit path.
+class Listener
+{
+public:
+    explicit Listener(int fd) : fd_(fd), thread_([this] { listen(); }) {}
+    ~Listener()
     {
-        int entry, abs_entry;
-        if (token[0] == '-')
-        {
-            token = token.substr(1);
-            entry = -std::stoi(token);
-        }
-        else
-        {
-            entry = std::stoi(token);
-        }
-        abs_entry = entry > 0 ? entry : -entry;
-        if (id_set.count(abs_entry) == 0)
-        {
-            id_set.insert(abs_entry);
-        }
-        if (entry < 0)
-            players[(-entry) - 1].score++;
-        map[i / MAP_WIDTH][i % MAP_WIDTH] = entry;
-        i++;
+        shutdown(fd_, SHUT_RDWR);
+        thread_.join();
+        close(fd_);
     }
+    Inbox inbox;
+
+private:
+    int fd_;
+    std::thread thread_;
+
+    void listen()
+    {
+        char buffer[BUFFER_SIZE];
+        while (true)
+        {
+            ssize_t n = recv(fd_, buffer, sizeof(buffer), 0);
+            if (n < 0 && errno == EINTR)
+                continue;
+            if (n <= 0)
+                break;
+            std::lock_guard<std::mutex> lock(inbox.mutex);
+            inbox.messages.emplace(buffer, n);
+        }
+        inbox.closed = true;
+    }
+};
+
+// Copies the replica into what the windows draw.
+void refresh_view(const splix::Replica &game, std::vector<Player> &players)
+{
+    game.render(map);
+    auto scores = game.scores();
+    for (int i = 0; i < (int)players.size(); i++)
+    {
+        auto it = game.players().find(i + 1);
+        players[i].score = it == game.players().end() ? 0 : scores[i + 1];
+        snprintf(players[i].name, name_length, "%s", it == game.players().end() ? "" : it->second.name.c_str());
+    }
+    player.score = scores[player.id];
 }
 
-void update_score(std::vector<Player> &players)
-{
-    for (int i = 0; i < 10; i++)
-    {
-        players[i].score = 0;
-    }
-    for (int i = 0; i < MAP_HEIGHT; i++)
-    {
-        for (int j = 0; j < MAP_WIDTH; j++)
-        {
-            if (map[i][j] < 0)
-            {
-                int id = -map[i][j];
-                players[id - 1].score++;
-            }
-        }
-    }
-}
-
-void delete_id(std::set<int> &id_set, int id)
-{
-    id_set.erase(id);
-    for (int i = 0; i < MAP_HEIGHT; i++)
-    {
-        for (int j = 0; j < MAP_WIDTH; j++)
-        {
-            if (map[i][j] == id || map[i][j] == -id || map[i][j] == id + 10000)
-                map[i][j] = 0;
-        }
-    }
-}
-
-void unbox(int &id, std::pair<int, int> &head, char *username, std::string str)
-{
-    std::stringstream ss(str);
-    std::string token;
-    ss >> username;
-    ss >> token;
-    id = std::stoi(token);
-    ss >> token;
-    if (token[0] == '-')
-    {
-        token = token.substr(1);
-        head.first = -std::stoi(token);
-    }
-    else
-    {
-        head.first = std::stoi(token);
-    }
-    ss >> token;
-    if (token[0] == '-')
-    {
-        token = token.substr(1);
-        head.second = -std::stoi(token);
-    }
-    else
-    {
-        head.second = std::stoi(token);
-    }
-}
-
-void *listen_to_server(void *arg)
-{
-    pthread_detach(pthread_self());
-    int sockfd = *(int *)arg;
-    char buffer[BUFFER_SIZE];
-    struct sockaddr_in from_addr;
-    socklen_t from_len = sizeof(from_addr);
-
-    while (1)
-    {
-        ssize_t bytes_received = recv(sockfd, buffer, sizeof(buffer) - 1, 0);
-        if (bytes_received > 0)
-        {
-            buffer[bytes_received] = '\0';
-            pthread_mutex_lock(&queue_mutex);
-            message_queue.push(std::string(buffer));
-            pthread_mutex_unlock(&queue_mutex);
-        }
-    }
-    pthread_exit(NULL);
-}
-
+// Returns true if the player died, false if they quit.
 bool game_loop(Splix_Window *splix_win, Status_Window *stat_win, Ranking_Window *rank_win)
 {
     nodelay(splix_win->win, TRUE);
@@ -144,52 +94,30 @@ bool game_loop(Splix_Window *splix_win, Status_Window *stat_win, Ranking_Window 
     setlocale(LC_ALL, "");
     curs_set(0);
 
-    message_queue = std::queue<std::string>();
-    std::vector<Player> players(10);
-    for (int i = 0; i < 10; i++)
-    {
-        players[i].init({0, 0}, {0, 0}, i + 1, Mode::NORMAL, 0, 0, 0);
-    }
-    std::set<int> id_set;
-
-    for (int i = 0; i < MAP_HEIGHT; i++)
-    {
-        for (int j = 0; j < MAP_WIDTH; j++)
-        {
-            map[i][j] = 0;
-        }
-    }
-
-#ifndef DEBUG
+    splix::Replica game;
     udp.udp_connect();
-
-    int cli_id;
-    std::pair<int, int> position;
-    udp.get_other_users_info(players);
-    udp.get_initial_data(cli_id, position);
-    player.init(position, {0, 1}, cli_id, Mode::NORMAL, acc_time, 0, 0);
-
-    players[cli_id - 1].init(position, {0, 1}, cli_id, Mode::NORMAL, acc_time, 0, 0);
-    strcpy(players[cli_id - 1].name, player.name);
-    update_idset_and_score_and_map(players, id_set);
-    id_set.insert(cli_id);
-
-    pthread_t server_thread;
-    if (pthread_create(&server_thread, NULL, listen_to_server, &udp.sockfd) != 0)
+    std::string names, self, board;
+    if (!udp.receive(names) || !udp.receive(self) || !udp.receive(board))
     {
-        perror("Failed to create server listener thread");
-        return false;
+        close(udp.sockfd);
+        return true;
     }
-#endif
+    game.load_names(names);
+    if (!game.load_self(self) || !game.load_board(board))
+    {
+        close(udp.sockfd);
+        return true;
+    }
+    Listener listener(udp.sockfd);
 
-#ifdef DEBUG
-    player.init({rand() % (MAP_HEIGHT - 20), rand() % (MAP_WIDTH - 20)}, {0, 1}, 9, Mode::NORMAL, acc_time, 0, 0);
-#endif
+    std::vector<Player> players(splix::kMaxPlayers);
+    for (int i = 0; i < (int)players.size(); i++)
+        players[i].init({0, 0}, {0, 0}, i + 1, Mode::NORMAL, 0, 0, 0);
+    const splix::RemotePlayer &me = game.players().at(game.self());
+    player.init({me.y, me.x}, {0, 1}, game.self(), Mode::NORMAL, acc_time, 0, 0);
 
     splix_win->draw();
-    splix_win->create_initial_territory(player.coordinate_y, player.coordinate_x, player.id); // server broadcast the position
-    player.score = 25;
-    players[player.id - 1].score = player.score;
+    refresh_view(game, players);
     splix_win->render_game(player);
 
     stat_win->draw();
@@ -199,88 +127,31 @@ bool game_loop(Splix_Window *splix_win, Status_Window *stat_win, Ranking_Window 
 
     rank_win->draw();
     rank_win->update_ranking(players);
-    // Start the ticker
     GameTicker ticker_slow(5);
     GameTicker ticker_normal(10);
     GameTicker ticker_fast(30);
     while (true)
     {
-#ifndef DEBUG
         curs_set(0);
-        std::pair<int, int> head = {-1, -1};
-        int id; // the subject
-        char username[20] = "";
-        if (!message_queue.empty())
+        bool changed = false;
+        std::string message;
+        while (listener.inbox.pop(message))
         {
-            pthread_mutex_lock(&queue_mutex);
-            std::string cur_str = message_queue.front();
-            message_queue.pop();
-            pthread_mutex_unlock(&queue_mutex);
-
-            unbox(id, head, username, cur_str);
-            // if new player
-            if (id_set.count(id) == 0)
+            changed = true;
+            if (!game.apply(message))
             {
-                splix_win->create_initial_territory(head.first, head.second, id);
-                id_set.insert(id);
-                players[id - 1].score = 25;
-                players[id - 1].occupy = -id;
-                strcpy(players[id - 1].name, username);
+                splix_win->exit_game(0);
+                return true;
             }
-            else
-            {
-                int prev_y = players[id - 1].coordinate_y;
-                int prev_x = players[id - 1].coordinate_x;
-                int dest = map[head.first][head.second];
-                // he touch boundary
-                if (head.first < 0 || head.first >= MAP_HEIGHT - 2 || head.second < 0 || head.second >= MAP_WIDTH - 2 || map[head.first][head.second] == id)
-                {
-                    delete_id(id_set, id);
-                    players[id - 1].score = 0;
-                    memset(players[id - 1].name, 0, sizeof(players[id - 1].name));
-                }
-                else
-                {
-                    if (players[id - 1].occupy == -id)
-                        map[prev_y][prev_x] = -id;
-                    else
-                        map[prev_y][prev_x] = id;
-
-                    // judge if circled
-                    if (dest == -id)
-                    {
-                        if (splix_win->is_enclosure(head.first, head.second, id))
-                        {
-                            auto inside_points = splix_win->find_inside_points(id);
-                            splix_win->fill_players_territory(inside_points, id);
-                        }
-                    }
-                    else if (dest > 0) // someone die
-                    {
-                        if (dest == player.id) // you die
-                        {
-                            splix_win->exit_game(0);
-                            return true;
-                        }
-                        else // he kill
-                        {
-                            delete_id(id_set, dest);
-                            players[dest - 1].score = 0;
-                            memset(players[dest - 1].name, 0, sizeof(players[dest - 1].name));
-                        }
-                    }
-                    players[id - 1].occupy = dest;
-                    map[head.first][head.second] = id + 10000;
-                    players[id - 1].coordinate_y = head.first;
-                    players[id - 1].coordinate_x = head.second;
-                }
-            }
-            update_score(players);
-            splix_win->render_game(player);
         }
-#endif
+        if (listener.inbox.closed)
+        {
+            splix_win->exit_game(0);
+            return true;
+        }
+
         if ((player.mode == Mode::NORMAL && ticker_normal.is_tick_due()) ||
-            (player.mode == Mode::FAST && ticker_fast.is_tick_due()) || (ticker_slow.is_tick_due() && player.mode == Mode::SLOW))
+            (player.mode == Mode::FAST && ticker_fast.is_tick_due()) || (player.mode == Mode::SLOW && ticker_slow.is_tick_due()))
         {
             int ch = wgetch(splix_win->win);
             std::pair<int, int> new_direction = player.direction;
@@ -367,8 +238,6 @@ bool game_loop(Splix_Window *splix_win, Status_Window *stat_win, Ranking_Window 
                 }
             }
             // Update position
-            int prev_y = player.coordinate_y;
-            int prev_x = player.coordinate_x;
             player.coordinate_y += player.direction.first;
             player.coordinate_x += player.direction.second;
             stat_win->display_player_status((player.mode == Mode::FAST) ? "BURST" : (player.mode == Mode::NORMAL) ? "NORMAL"
@@ -376,59 +245,45 @@ bool game_loop(Splix_Window *splix_win, Status_Window *stat_win, Ranking_Window 
                                             player);
             stat_win->update_timer(player.acceleration_timer, player.cooldown_timer);
             wrefresh(stat_win->win);
-            // send to server
-#ifndef DEBUG
             udp.send_server_position(player);
-#endif
-            int destination = map[player.coordinate_y][player.coordinate_x];
-            // Check if the player dies from going out of bounds
-            if (player.coordinate_y < 0 || player.coordinate_y >= MAP_HEIGHT - 2 || player.coordinate_x < 0 || player.coordinate_x >= MAP_WIDTH - 2 || map[player.coordinate_y][player.coordinate_x] == player.id)
+            if (!game.move_self(player.coordinate_y, player.coordinate_x))
             {
-                splix_win->exit_game(0); // die
+                splix_win->exit_game(0);
                 return true;
             }
-            else
-            {
-                if (player.occupy == -player.id)
-                    map[prev_y][prev_x] = -player.id;
-                else
-                    map[prev_y][prev_x] = player.id;
-                // Handle territory and update map
-                if (destination == -player.id)
-                {
-                    if (splix_win->is_enclosure(player.coordinate_y, player.coordinate_x, player.id))
-                    {
-                        auto inside_points = splix_win->find_inside_points(player.id);
-                        splix_win->fill_players_territory(inside_points, player.id);
-                    }
-                }
-                // player kill
-                else
-                {
-                    if (destination > 0)
-                    {
-                        int target_id = map[player.coordinate_y][player.coordinate_x];
-                        delete_id(id_set, target_id);
-                        players[target_id - 1].score = 0;
-                        memset(players[target_id - 1].name, 0, sizeof(players[target_id - 1].name));
-                    }
-                }
-                player.occupy = destination;
-                map[player.coordinate_y][player.coordinate_x] = player.id + 10000;
-            }
+            changed = true;
         }
-        update_score(players);
-        rank_win->update_ranking(players);
-        splix_win->render_game(player);
+        if (changed)
+        {
+            refresh_view(game, players);
+            rank_win->update_ranking(players);
+            splix_win->render_game(player);
+        }
+        else
+        {
+            napms(2); // do not spin between ticks
+        }
     }
-#ifndef DEBUG
-    pthread_cancel(server_thread);
-    close(udp.sockfd);
-#endif
-    return false;
 }
-int main()
+
+int main(int argc, char **argv)
 {
+    if (argc > 3)
+    {
+        fprintf(stderr, "usage: %s [server_ip] [port]\n", argv[0]);
+        return 1;
+    }
+    if (argc > 1)
+        server_ip = argv[1];
+    if (argc > 2)
+        tcp.port = atoi(argv[2]);
+    in_addr parsed;
+    if (inet_pton(AF_INET, server_ip.c_str(), &parsed) != 1)
+    {
+        fprintf(stderr, "not an IPv4 address: %s\n", server_ip.c_str());
+        return 1;
+    }
+    signal(SIGPIPE, SIG_IGN);
     setlocale(LC_ALL, "");
     initscr();
     start_color();
@@ -481,42 +336,13 @@ int main()
 
     Gameover_Window gameover_win(HEIGHT_GAME_WIN, WIDTH_GAME_WIN, (LINES - HEIGHT_GAME_WIN) / 2, (COLS - WIDTH_GAME_WIN) / 2);
 
-#ifdef DEBUG
-    room_info.push_back({1, 2});
-    room_info.push_back({2, 3});
-    room_info.push_back({3, 4});
-    room_info.push_back({4, 5});
-    room_info.push_back({5, 6});
-    room_info.push_back({6, 7});
-    room_info.push_back({7, 8});
-    room_info.push_back({8, 9});
-    room_info.push_back({9, 10});
-    room_info.push_back({10, 11});
-    room_info.push_back({11, 12});
-    room_info.push_back({12, 13});
-    room_info.push_back({13, 14});
-    room_info.push_back({14, 15});
-    room_info.push_back({15, 16});
-    member_info.push_back("Mace6728");
-    member_info.push_back("Droplet5269");
-    member_info.push_back("humphrey");
-    member_info.push_back("Cubeman");
-    member_info.push_back("Mace6728");
-    member_info.push_back("Droplet5269");
-    member_info.push_back("humphrey");
-    member_info.push_back("Cubeman");
-    member_info.push_back("Mace6728");
-    member_info.push_back("Droplet5269");
-#endif
     while (true)
     {
         switch (status)
         {
         case GameStatus::INITIAL:
-#ifndef DEBUG
             member_info.clear();
             room_info.clear();
-#endif
             init_win.draw();
             init_win.Rendertitle();
             init_win.Show_Instruction();
@@ -526,18 +352,14 @@ int main()
             input_win.draw();
             input_win.get_user_input(); // can't not get empty name
             strcpy(player.name, input_win.name);
-#ifndef DEBUG
             tcp.tcp_connect();
             tcp.send_server_name(player.name);
-#endif
             status = GameStatus::ROOM_SELECTION;
             break;
 
         case GameStatus::ROOM_SELECTION:
-#ifndef DEBUG
             room_info.clear();
             tcp.receive_room_info(room_info);
-#endif
             select_room_win.clean();
             select_room_win.draw();
             select_room_win.Render_select_room();
@@ -546,9 +368,7 @@ int main()
             if (select_room_win.selected_room == room_info.size() + 1)
             {
                 status = GameStatus::INITIAL;
-#ifndef DEBUG
                 close(tcp.sockfd);
-#endif
                 break;
             }
 
@@ -585,17 +405,13 @@ int main()
                         break;
                     }
                 }
-#ifndef DEBUG
                 tcp.send_server_room_id(player.room_id); // send id to server, if room exist, join
-#endif
             }
 
             else
             {
                 player.room_id = room_info[select_room_win.selected_room].first;
-#ifndef DEBUG
                 tcp.send_server_room_id(room_info[select_room_win.selected_room].first);
-#endif
             }
 
             status = GameStatus::INSIDE_ROOM;
@@ -604,10 +420,8 @@ int main()
         case GameStatus::INSIDE_ROOM:
             room_win.draw();
             room_win.Render_room();
-#ifndef DEBUG
             member_info.clear();
             tcp.receive_member_info(member_info);
-#endif
             room_win.inside_room(member_info, player.room_id);
             if (room_win.selected_object == member_info.size())
             {
@@ -616,18 +430,24 @@ int main()
             else if (room_win.selected_object == member_info.size() + 1)
             {
                 status = GameStatus::ROOM_SELECTION;
-#ifndef DEBUG
                 tcp.send_return_to_room_selection();
-#endif
             }
             break;
 
         case GameStatus::GAMING:
             noecho();
-#ifndef DEBUG
             tcp.send_start();
             tcp.receive_port(udp.port);
-#endif
+            if (udp.port == 0)
+            {
+                Window full_win(5, 30, (LINES - 5) / 2, (COLS - 30) / 2);
+                full_win.draw();
+                mvwprintw(full_win.win, 2, (full_win.width - 20) / 2, "This game is full now");
+                wgetch(full_win.win);
+                full_win.clean();
+                status = GameStatus::INSIDE_ROOM;
+                break;
+            }
             if (game_loop(&splix_win, &stat_win, &rank_win))
             {
                 status = GameStatus::GAME_OVER;
