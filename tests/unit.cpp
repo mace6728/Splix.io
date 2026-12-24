@@ -2,6 +2,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <set>
+#include <vector>
 
 #include "../game.h"
 #include "../replica.h"
@@ -172,6 +173,61 @@ static bool same(const Board &a, const Board &b)
     return true;
 }
 
+// The rules written as plainly as possible, to check Board's shortcuts against.
+struct PlainBoard
+{
+    std::vector<std::vector<int>> cells{kMapHeight, std::vector<int>(kMapWidth)};
+
+    void move(int id, int y, int x)
+    {
+        if (!Board::playable(y, x) || cells[y][x] == id)
+            return;
+        if (cells[y][x] != -id)
+        {
+            cells[y][x] = id;
+            return;
+        }
+        // Spread "open to the edge" until nothing changes.
+        std::vector<std::vector<bool>> open(kMapHeight, std::vector<bool>(kMapWidth));
+        for (bool changed = true; changed;)
+        {
+            changed = false;
+            auto visit = [&](int r, int c) {
+                if (open[r][c] || std::abs(cells[r][c]) == id)
+                    return;
+                bool edge = r == 0 || c == 0 || r == kMapHeight - 1 || c == kMapWidth - 1;
+                if (edge || open[r - 1][c] || open[r + 1][c] || open[r][c - 1] || open[r][c + 1])
+                    open[r][c] = changed = true;
+            };
+            for (int r = 0; r < kMapHeight; ++r)
+                for (int c = 0; c < kMapWidth; ++c)
+                    visit(r, c);
+            for (int r = kMapHeight - 1; r >= 0; --r)
+                for (int c = kMapWidth - 1; c >= 0; --c)
+                    visit(r, c);
+        }
+        for (int r = 0; r < kMapHeight; ++r)
+            for (int c = 0; c < kMapWidth; ++c)
+                if (!open[r][c])
+                    cells[r][c] = -id;
+    }
+    void remove(int id)
+    {
+        for (auto &row : cells)
+            for (int &cell : row)
+                if (std::abs(cell) == id)
+                    cell = 0;
+    }
+    bool operator==(const Board &board) const
+    {
+        for (int y = 0; y < kMapHeight; ++y)
+            for (int x = 0; x < kMapWidth; ++x)
+                if (cells[y][x] != board.at(y, x))
+                    return false;
+        return true;
+    }
+};
+
 // Plays random games the way the server does and feeds one player's replica the
 // messages it would receive. The replica must match the server after every step.
 static void test_replica_matches_server(int rounds)
@@ -181,6 +237,7 @@ static void test_replica_matches_server(int rounds)
     {
         std::mt19937 rng(static_cast<unsigned>(seed));
         Board server;
+        PlainBoard plain;
         std::map<int, std::pair<int, int>> heads;
         Replica replica;
         const int self = 1 + seed % 4;
@@ -204,6 +261,9 @@ static void test_replica_matches_server(int rounds)
             else if (watching)
                 replica.apply(hello);
             server.claim_start(id, spot->first, spot->second);
+            for (int y = spot->first - 2; y <= spot->first + 2; ++y)
+                for (int x = spot->second - 2; x <= spot->second + 2; ++x)
+                    plain.cells[y][x] = -id;
             heads[id] = *spot;
         };
         for (int step = 0; step < 1500 && alive; ++step)
@@ -229,6 +289,7 @@ static void test_replica_matches_server(int rounds)
                         break;
                 }
                 Outcome outcome = server.move(id, ny, nx);
+                plain.move(id, ny, nx);
                 if (watching)
                 {
                     bool ok = id == self ? replica.move_self(ny, nx)
@@ -243,11 +304,18 @@ static void test_replica_matches_server(int rounds)
                 if (gone)
                 {
                     server.remove(gone);
+                    plain.remove(gone);
                     heads.erase(gone);
                     (outcome.result == MoveResult::Died ? deaths : kills)++;
                     if (watching && alive)
                         replica.apply("leave " + std::to_string(gone) + " -1 -1");
                 }
+            }
+            if (!(plain == server))
+            {
+                std::cerr << "board breaks the rules: seed " << seed << " step " << step << "\n";
+                ++failures;
+                break;
             }
             if (watching && !same(server, replica.board()))
             {

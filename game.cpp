@@ -11,6 +11,17 @@ bool Board::playable(int y, int x)
     return y >= 0 && y < kPlayHeight && x >= 0 && x < kPlayWidth;
 }
 
+void Board::set(int y, int x, int value)
+{
+    const int before = cells_[y][x];
+    cells_[y][x] = value;
+    if (before == value)
+        return;
+    for (int id : {std::abs(before), std::abs(value)})
+        if (id <= kMaxPlayers)
+            settled_[id] = false;
+}
+
 Outcome Board::move(int id, int y, int x)
 {
     if (!playable(y, x) || cells_[y][x] == id)
@@ -22,7 +33,7 @@ Outcome Board::move(int id, int y, int x)
         capture(id);
         return {MoveResult::Moved};
     }
-    cells_[y][x] = id;
+    set(y, x, id);
     if (target > 0)
         return {MoveResult::Killed, target};
     return {MoveResult::Moved};
@@ -30,6 +41,9 @@ Outcome Board::move(int id, int y, int x)
 
 void Board::capture(int id)
 {
+    if (id <= kMaxPlayers && settled_[id])
+        return;
+
     // Flood from the edges through cells that are not this player's.
     // Whatever the flood cannot reach is enclosed.
     bool outside[kMapHeight][kMapWidth] = {};
@@ -62,7 +76,9 @@ void Board::capture(int id)
     for (int y = 0; y < kMapHeight; ++y)
         for (int x = 0; x < kMapWidth; ++x)
             if (!outside[y][x])
-                cells_[y][x] = -id;
+                set(y, x, -id);
+    if (id <= kMaxPlayers)
+        settled_[id] = true;
 }
 
 void Board::claim_start(int id, int y, int x)
@@ -70,15 +86,15 @@ void Board::claim_start(int id, int y, int x)
     for (int dy = -2; dy <= 2; ++dy)
         for (int dx = -2; dx <= 2; ++dx)
             if (playable(y + dy, x + dx))
-                cells_[y + dy][x + dx] = -id;
+                set(y + dy, x + dx, -id);
 }
 
 void Board::remove(int id)
 {
-    for (auto &row : cells_)
-        for (int &cell : row)
-            if (std::abs(cell) == id)
-                cell = 0;
+    for (int y = 0; y < kMapHeight; ++y)
+        for (int x = 0; x < kMapWidth; ++x)
+            if (std::abs(cells_[y][x]) == id)
+                set(y, x, 0);
 }
 
 std::optional<std::pair<int, int>> Board::find_spawn(std::mt19937 &rng) const

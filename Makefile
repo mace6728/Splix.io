@@ -19,6 +19,9 @@ tests/unit: tests/unit.cpp game.cpp replica.cpp game.h replica.h
 bench/loadgen: bench/loadgen.cpp
 	$(CXX) $(CXXFLAGS) $^ -o $@
 
+bench/capture: bench/capture.cpp game.cpp game.h
+	$(CXX) $(CXXFLAGS) $(filter %.cpp,$^) -o $@
+
 # Needs clang.
 tests/fuzz: tests/fuzz.cpp game.cpp replica.cpp game.h replica.h
 	clang++ -std=c++20 -g -O1 -fsanitize=fuzzer,address,undefined $(filter %.cpp,$^) -o $@
@@ -30,8 +33,8 @@ test: tests/unit server client
 fuzz: tests/fuzz
 	./tests/fuzz -max_total_time=60
 
-bench: server bench/loadgen
+bench: server bench/loadgen bench/capture
 	python3 bench/run.py
 
 clean:
-	rm -f $(PROGS) tests/unit tests/fuzz bench/loadgen
+	rm -f $(PROGS) tests/unit tests/fuzz bench/loadgen bench/capture

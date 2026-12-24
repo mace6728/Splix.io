@@ -37,11 +37,12 @@ class Board
 public:
     static bool playable(int y, int x);
     int at(int y, int x) const { return cells_[y][x]; }
-    void set(int y, int x, int value) { cells_[y][x] = value; }
+    void set(int y, int x, int value);
 
     // Applies one step. The caller removes players who died, including the victim.
     Outcome move(int id, int y, int x);
     // Turns a player's trail, and everything it encloses, into territory.
+    // Costs a flood fill of the whole board, unless nothing the result depends on has changed.
     void capture(int id);
     void claim_start(int id, int y, int x);
     void remove(int id);
@@ -51,6 +52,8 @@ public:
 
 private:
     int cells_[kMapHeight][kMapWidth] = {};
+    // By player id: none of the player's cells changed since the last capture(), so another would do nothing.
+    bool settled_[kMaxPlayers + 1] = {};
 };
 
 // Parses "id y x". Rejects anything else, including trailing text and overflow.
