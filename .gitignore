@@ -67,3 +67,6 @@ tests/fuzz
 bench/loadgen
 bench/capture
 __pycache__/
+/benchmark.csv
+/latency.svg
+/cpu.svg

@@ -9,9 +9,41 @@ permissions:
   contents: read
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
+  test:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: plain
+          - name: address and undefined behaviour sanitizers
+            flags: -g -fsanitize=address,undefined -fno-sanitize-recover=undefined
+          - name: thread sanitizer
+            flags: -g -fsanitize=thread
+    name: test (${{ matrix.name }})
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y libncurses-dev
-      - run: make
+      - run: make -j4 EXTRA="${{ matrix.flags }}" all tests/unit
+      - run: ./tests/unit ${{ matrix.flags && 20 }}
+      # The thread sanitizer does not support the kernel's default address randomization.
+      - run: setarch -R python3 -m unittest discover -s tests -v
+
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: make fuzz
+
+  # Shared runners are too noisy for numbers worth keeping; this checks that the benchmark works.
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: make server bench/loadgen bench/capture
+      - run: ./bench/capture
+      - run: python3 bench/run.py --rooms 1,10 --runs 1 --output benchmark.csv
+      - run: "! grep -v ',ok,' benchmark.csv | tail -n +2 | grep ."
