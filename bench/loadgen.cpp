@@ -22,8 +22,11 @@
 
 using Clock = std::chrono::steady_clock;
 
-static constexpr std::array<std::pair<int, int>, 8> kRing = {
-    {{-1, -1}, {-1, 0}, {-1, 1}, {0, 1}, {1, 1}, {1, 0}, {1, -1}, {0, -1}}};
+// One lap round the edge of the 5x5 starting territory. A delay longer than a lap could not be
+// told apart from a short one, so the lap must take longer than the server's idle timeout.
+static constexpr std::array<std::pair<int, int>, 16> kRing = {{{-2, -2}, {-2, -1}, {-2, 0}, {-2, 1}, {-2, 2}, {-1, 2},
+                                                               {0, 2}, {1, 2}, {2, 2}, {2, 1}, {2, 0}, {2, -1},
+                                                               {2, -2}, {1, -2}, {0, -2}, {-1, -2}}};
 
 struct Bot
 {

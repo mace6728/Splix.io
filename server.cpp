@@ -52,31 +52,52 @@ enum class ClientState
     Playing
 };
 
+struct Session;
+
 struct Client
 {
     std::string name;
     std::string inbox; // bytes received but not yet ended by a newline
     ClientState state = ClientState::Naming;
     int room = -1;
+    std::weak_ptr<Session> session; // while playing
 };
+
+struct Game;
 
 // One player in one running game.
 struct Session
 {
+    // Set before the session's thread starts and never changed.
+    std::shared_ptr<Game> game;
     int udp = -1; // connected to the player; closed only by the session's own thread
-    int tcp = -1;
-    int room = -1;
     int id = 0;
     std::string name;
+
+    // Guarded by game->mutex.
     bool joined = false; // on the board
     bool ended = false;
+
+    // Guarded by Server::lobby_mutex_.
+    int tcp = -1; // -1 once the client has disconnected, because the number may be reused
+};
+
+// The game in one room. Its methods expect `mutex` to be held.
+struct Game
+{
+    std::mutex mutex;
+    splix::Board board;
+    std::map<int, std::shared_ptr<Session>> players; // by player id
+    std::mt19937 rng{std::random_device{}()};
+
+    void broadcast(const std::string &message, int except_id = 0) const;
+    void end(Session &session);
 };
 
 struct Room
 {
-    std::vector<int> members;                        // TCP sockets, in order of joining
-    splix::Board board;
-    std::map<int, std::shared_ptr<Session>> players; // by player id
+    std::vector<int> members; // TCP sockets, in order of joining
+    std::shared_ptr<Game> game = std::make_shared<Game>();
 };
 
 class Server
@@ -87,13 +108,13 @@ public:
     void run();
 
 private:
-    // Everything below is guarded by mutex_. Methods named *_locked expect it to be held.
-    std::mutex mutex_;
+    // Guards everything below. Methods named *_locked expect it to be held.
+    // A game's mutex may be locked while holding this one, never the other way round.
+    std::mutex lobby_mutex_;
     std::condition_variable threads_done_;
     int threads_ = 0;
     std::map<int, Client> clients_; // by TCP socket
     std::map<int, Room> rooms_;
-    std::mt19937 rng_{std::random_device{}()};
 
     int listen_fd_ = -1; // used only by the lobby thread
 
@@ -108,10 +129,6 @@ private:
     void start_game_locked(int fd);
 
     void play(std::shared_ptr<Session> session);
-    bool join_board(Session &session);
-    bool handle_datagram(Session &session, const std::string &message);
-    void end_session_locked(Session &session);
-    void broadcast_locked(const Room &room, const std::string &message, int except_id = 0);
 };
 
 // The lobby must never block on a slow client, so an unsent reply is dropped.
@@ -152,7 +169,7 @@ void Server::run()
     {
         fds.assign({{stop_pipe[0], POLLIN, 0}, {listen_fd_, POLLIN, 0}});
         {
-            std::lock_guard lock(mutex_);
+            std::lock_guard lock(lobby_mutex_);
             for (const auto &[fd, client] : clients_)
                 fds.push_back({fd, POLLIN, 0});
         }
@@ -173,7 +190,7 @@ void Server::run()
             accept_client();
     }
 
-    std::unique_lock lock(mutex_);
+    std::unique_lock lock(lobby_mutex_);
     while (!clients_.empty())
         drop_client_locked(clients_.begin()->first);
     threads_done_.wait(lock, [this] { return threads_ == 0; });
@@ -190,7 +207,7 @@ void Server::accept_client()
             std::this_thread::sleep_for(std::chrono::milliseconds(50)); // do not spin until a socket frees up
         return;
     }
-    std::lock_guard lock(mutex_);
+    std::lock_guard lock(lobby_mutex_);
     clients_[fd];
     log("client ", fd, " connected");
 }
@@ -202,7 +219,7 @@ void Server::read_client(int fd)
     if (n < 0 && (errno == EAGAIN || errno == EINTR))
         return;
 
-    std::lock_guard lock(mutex_);
+    std::lock_guard lock(lobby_mutex_);
     if (n <= 0)
         return drop_client_locked(fd);
 
@@ -278,13 +295,12 @@ void Server::leave_room_locked(int fd)
     if (it == rooms_.end())
         return;
     Room &room = it->second;
-    // Copy first: ending a session removes it from the map.
-    std::vector<std::shared_ptr<Session>> own;
-    for (const auto &[id, session] : room.players)
-        if (session->tcp == fd)
-            own.push_back(session);
-    for (const auto &session : own)
-        end_session_locked(*session);
+    if (auto session = client.session.lock())
+    {
+        session->tcp = -1;
+        std::lock_guard lock(session->game->mutex);
+        session->game->end(*session);
+    }
     std::erase(room.members, fd);
     client.room = -1;
     if (room.members.empty())
@@ -323,10 +339,11 @@ void Server::start_game_locked(int fd)
 
     auto session = std::make_shared<Session>();
     session->tcp = fd;
-    session->room = client.room;
+    session->game = room.game;
     session->name = client.name;
+    std::unique_lock game_lock(room.game->mutex); // until the new player is in the table
     for (int id = 1; id <= splix::kMaxPlayers && !session->id; ++id)
-        if (!room.players.count(id))
+        if (!room.game->players.count(id))
             session->id = id;
 
     // Bind before replying, so the client's first datagram always finds the socket.
@@ -358,9 +375,77 @@ void Server::start_game_locked(int fd)
         return;
     }
     ++threads_;
-    room.players[session->id] = session;
+    room.game->players[session->id] = session;
+    client.session = session;
     client.state = ClientState::Playing;
     send_tcp(fd, std::to_string(ntohs(addr.sin_port)) + "\n");
+}
+
+void Game::broadcast(const std::string &message, int except_id) const
+{
+    for (const auto &[id, player] : players)
+        if (player->joined && id != except_id)
+            send_udp(player->udp, message);
+}
+
+// Takes a player off the board. The session's own thread does the rest.
+void Game::end(Session &session)
+{
+    if (session.ended)
+        return;
+    session.ended = true;
+    shutdown(session.udp, SHUT_RD); // wakes the thread
+    players.erase(session.id);
+    board.remove(session.id);
+    if (session.joined)
+        broadcast("leave " + std::to_string(session.id) + " -1 -1");
+}
+
+bool join_board(Session &session)
+{
+    // The three datagrams must reach the client before any move by another player,
+    // so the lock is held until all of them are sent.
+    Game &game = *session.game;
+    std::lock_guard lock(game.mutex);
+    if (session.ended)
+        return false;
+    auto spawn = game.board.find_spawn(game.rng);
+    if (!spawn)
+        return false;
+    session.joined = true;
+
+    std::string names;
+    for (const auto &[id, player] : game.players)
+        if (player->joined)
+            names += player->name + " " + std::to_string(id) + " ";
+    send_udp(session.udp, names);
+    game.broadcast(session.name + " " + std::to_string(session.id) + " " + std::to_string(spawn->first) + " " +
+                   std::to_string(spawn->second));
+    send_udp(session.udp, game.board.serialize());
+    game.board.claim_start(session.id, spawn->first, spawn->second);
+    return true;
+}
+
+// Returns false when the session is over.
+bool handle_datagram(Session &session, const std::string &message)
+{
+    auto position = splix::parse_position(message);
+    Game &game = *session.game;
+    std::lock_guard lock(game.mutex);
+    if (session.ended)
+        return false;
+    if (!position || position->id != session.id)
+        return true; // ignore garbage
+
+    game.broadcast(session.name + " " + message, session.id);
+    auto outcome = game.board.move(session.id, position->y, position->x);
+    if (outcome.result == splix::MoveResult::Killed)
+    {
+        auto victim = game.players.find(outcome.victim);
+        if (victim != game.players.end())
+            game.end(*std::shared_ptr<Session>(victim->second));
+    }
+    return outcome.result != splix::MoveResult::Died;
 }
 
 // Body of a session's thread.
@@ -387,85 +472,23 @@ void Server::play(std::shared_ptr<Session> session)
         playing = handle_datagram(*session, std::string(buffer, n > 0 ? static_cast<size_t>(n) : 0));
     }
 
-    std::lock_guard lock(mutex_);
-    end_session_locked(*session);
-    close(session->udp);
+    {
+        std::lock_guard lock(session->game->mutex);
+        session->game->end(*session);
+    }
+    close(session->udp); // no longer in the table, so nobody else can use it
+
+    std::lock_guard lock(lobby_mutex_);
+    if (session->tcp >= 0)
+    {
+        // Back in the room, the client waits for the list of members.
+        clients_[session->tcp].state = ClientState::InRoom;
+        clients_[session->tcp].session.reset();
+        send_members_locked(session->tcp);
+    }
+    log("player ", session->name, " left a game");
     if (--threads_ == 0)
         threads_done_.notify_all();
-}
-
-bool Server::join_board(Session &session)
-{
-    // The three datagrams must reach the client before any move by another player,
-    // so the lock is held until all of them are sent.
-    std::lock_guard lock(mutex_);
-    if (session.ended)
-        return false;
-    Room &room = rooms_[session.room];
-    auto spawn = room.board.find_spawn(rng_);
-    if (!spawn)
-        return false;
-    session.joined = true;
-
-    std::string names;
-    for (const auto &[id, player] : room.players)
-        if (player->joined)
-            names += player->name + " " + std::to_string(id) + " ";
-    send_udp(session.udp, names);
-    broadcast_locked(room, session.name + " " + std::to_string(session.id) + " " + std::to_string(spawn->first) + " " +
-                               std::to_string(spawn->second));
-    send_udp(session.udp, room.board.serialize());
-    room.board.claim_start(session.id, spawn->first, spawn->second);
-    log("player ", session.name, " joined room ", session.room, " as ", session.id);
-    return true;
-}
-
-// Returns false when the session is over.
-bool Server::handle_datagram(Session &session, const std::string &message)
-{
-    auto position = splix::parse_position(message);
-    std::lock_guard lock(mutex_);
-    if (session.ended)
-        return false;
-    if (!position || position->id != session.id)
-        return true; // ignore garbage
-
-    Room &room = rooms_[session.room];
-    broadcast_locked(room, session.name + " " + message, session.id);
-    auto outcome = room.board.move(session.id, position->y, position->x);
-    if (outcome.result == splix::MoveResult::Killed)
-    {
-        auto victim = room.players.find(outcome.victim);
-        if (victim != room.players.end())
-            end_session_locked(*std::shared_ptr<Session>(victim->second));
-    }
-    return outcome.result != splix::MoveResult::Died;
-}
-
-void Server::end_session_locked(Session &session)
-{
-    if (session.ended)
-        return;
-    session.ended = true;
-    shutdown(session.udp, SHUT_RD); // wakes the session's thread, which closes the socket
-
-    Room &room = rooms_[session.room];
-    room.players.erase(session.id);
-    room.board.remove(session.id);
-    if (session.joined)
-        broadcast_locked(room, "leave " + std::to_string(session.id) + " -1 -1");
-
-    // Back in the room, the client waits for the list of members.
-    clients_[session.tcp].state = ClientState::InRoom;
-    send_members_locked(session.tcp);
-    log("player ", session.id, " left the game in room ", session.room);
-}
-
-void Server::broadcast_locked(const Room &room, const std::string &message, int except_id)
-{
-    for (const auto &[id, player] : room.players)
-        if (player->joined && id != except_id)
-            send_udp(player->udp, message);
 }
 } // namespace
 
